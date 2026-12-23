@@ -70,7 +70,12 @@ Scan avec Trivy, sévérités `HIGH,CRITICAL`, option `--ignore-unfixed`. Rappor
 
 ## 8. Incidents et diagnostic
 
-- **Scan rouge malgré `apt-get upgrade`** : diagnostic par `apt-cache policy passwd` dans le conteneur. La version candidate dans Debian était déjà la version corrigée, ce qui a montré que la couche venait du cache. Solution apportée, ajouter : `--no-cache`.
+- **Scan rouge malgré `apt-get upgrade`** : diagnostic par `apt-cache policy passwd` dans le conteneur. La version candidate dans Debian était déjà la version corrigée, ce qui a montré que la couche venait du cache. Solution : reconstruire avec `--no-cache`.
 - **Image Qdrant sans `curl`** : le healthcheck classique échoue, d'où le test de port avec `bash`.
 - **Tag de base inexistant** : un tag `python:3.12.x-slim` provoque l'erreur `manifest unknown`. Il faut le tag exact d'une version publiée.
 - **Erreur de syntaxe `COPY ... && ...`** : `COPY` n'est pas une commande shell, `&&` n'y existe pas. Chaque `COPY` est une instruction à part.
+- **Publication refusée par GHCR** : à l'étape « Taguer et publier », `error from registry: denied`, puis `Process completed with exit code 1`.
+  - **Vérification** : le package `verdict-api` existait déjà (https://github.com/pulse-ware-hub?tab=packages, puis `verdict-api` > `Package settings`), avec le rôle `Admin`.
+  - **Cause** : le dépôt n'avait pas le droit d'écrire dans ce package existant. Le label et `packages: write` ne suffisaient pas.
+  - **Correction** : dans les accès Actions du package, rôle `Write` pour le dépôt `verdict-api-docker-exam`, puis relance du job.
+  - **Résultat** : le run relancé est vert, l'image est publiée.
