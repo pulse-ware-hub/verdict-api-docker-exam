@@ -1,0 +1,64 @@
+# Stack de verdict-api : base vectorielle + API (+ tests, derrière le profil "test").
+#   docker compose up -d --build                       -> stack applicative seule
+#   docker compose --profile test up --build \
+#       --abort-on-container-exit --exit-code-from tests  -> stack + tests
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.18.2
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    healthcheck:
+      # L'image n'a ni curl ni wget : on teste l'ouverture du port avec bash
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      labels:
+        # Rattache le package GHCR à ce dépôt : GITHUB_TOKEN peut alors y publier
+        org.opencontainers.image.source: https://github.com/pulse-ware-hub/verdict-api-docker-exam
+    image: verdict-api:1.0.0
+    environment:
+      QDRANT_URL: "${QDRANT_URL:?QDRANT_URL manque, copiez .env.example en .env}"
+    secrets:
+      - verdict_api_key
+    volumes:
+      - hf_cache:/home/appuser/.cache/huggingface
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    restart: unless-stopped
+
+  tests:
+    profiles: ["test"]
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    environment:
+      # Le nom du service sert d'adresse sur le réseau Docker
+      API_URL: http://api:8000
+      REPORT_FILE: /reports/rapport-tests.txt
+    secrets:
+      - verdict_api_key
+    volumes:
+      - ./reports:/reports
+    depends_on:
+      api:
+        condition: service_healthy
+
+secrets:
+  verdict_api_key:
+    file: ./secrets/verdict_api_key.txt
+
+volumes:
+  hf_cache:
+  qdrant_storage:

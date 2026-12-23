@@ -1,0 +1,82 @@
+name: Build, test, scan et publication
+
+on:
+  push:
+    branches: [examen]
+  workflow_dispatch:
+
+env:
+  IMAGE_LOCAL: verdict-api:1.0.0
+  IMAGE_GHCR: ghcr.io/${{ github.repository_owner }}/verdict-api
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      # Ces fichiers sont ignorés par git : on les recrée pour la CI.
+      # La clé est jetable, elle ne sert qu'à ce run.
+      - name: Préparer la configuration et le secret de test
+        run: |
+          cp .env.example .env
+          mkdir -p secrets reports
+          openssl rand -hex 24 > secrets/verdict_api_key.txt
+          chmod 777 reports
+
+      # L'image est construite une seule fois : c'est elle qui est testée,
+      # scannée puis publiée.
+      - name: Construire l'image
+        run: docker compose build api
+
+      - name: Lancer les tests à travers le réseau
+        run: |
+          docker compose --profile test up \
+            --build --abort-on-container-exit --exit-code-from tests
+
+      - name: Arrêter la stack de test
+        if: always()
+        run: docker compose --profile test down -v
+
+      - name: Conserver le compte rendu des tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-tests
+          path: reports/rapport-tests.txt
+
+      - name: Scanner l'image avec Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE_LOCAL }}
+          severity: HIGH,CRITICAL
+          exit-code: 1
+          ignore-unfixed: true
+          format: table
+          output: trivy-report.txt
+
+      - name: Conserver le rapport Trivy
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-trivy
+          path: trivy-report.txt
+
+      - name: S'authentifier auprès de GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Taguer et publier l'image
+        run: |
+          docker tag ${{ env.IMAGE_LOCAL }} ${{ env.IMAGE_GHCR }}:1.0.0
+          docker tag ${{ env.IMAGE_LOCAL }} ${{ env.IMAGE_GHCR }}:${{ github.sha }}
+          docker push ${{ env.IMAGE_GHCR }}:1.0.0
+          docker push ${{ env.IMAGE_GHCR }}:${{ github.sha }}
